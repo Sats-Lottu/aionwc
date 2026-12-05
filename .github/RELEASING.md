@@ -29,6 +29,11 @@ authenticates through GitHub Actions OIDC.
    notes, and assets before publishing. The same run publishes the checked
    distributions to PyPI through Trusted Publishing.
 
+The workflow reads the version with `poetry version --short` and passes it
+between jobs using GitHub Actions outputs. Release creation, draft updates,
+asset uploads, and publication use the preinstalled GitHub CLI directly in
+the workflow. There is no separate release helper script.
+
 An already published version is not released again by later commits with the
 same version. Rerunning the publishing commit can resume a failed PyPI upload;
 existing PyPI files are skipped. Missing release notes or artifacts fail the
@@ -39,6 +44,9 @@ The workflow uses `contents: write` only for its GitHub release job and
 `id-token: write` only for the PyPI job. It publishes to PyPI in the same run
 because releases created with `GITHUB_TOKEN` do not trigger a second workflow.
 See [GitHub's workflow trigger rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+The release commands follow the official
+[`gh release create`](https://cli.github.com/manual/gh_release_create) and
+[`gh release edit`](https://cli.github.com/manual/gh_release_edit) references.
 
 ## Manual validation and recovery
 
