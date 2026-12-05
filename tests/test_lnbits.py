@@ -174,7 +174,14 @@ async def test_lnbits_invoice_lifecycle(wallet_uris):
     assert pending["amount"] == 21_000
     assert not pending.get("settled_at")
 
-    payment = await sender.pay_invoice(invoice["invoice"])
+    tracking = asyncio.create_task(recipient.settled(payment_hash, timeout=15, poll_interval=0.25))
+    try:
+        payment = await sender.pay_invoice(invoice["invoice"])
+        confirmation = await tracking
+    finally:
+        tracking.cancel()
+        await asyncio.gather(tracking, return_exceptions=True)
+    assert confirmation["payment_hash"] == payment_hash
     preimage = bytes.fromhex(payment["preimage"])
     assert len(preimage) == 32
     assert hashlib.sha256(preimage).hexdigest() == payment_hash

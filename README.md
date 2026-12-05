@@ -219,16 +219,48 @@ NIP-04 uses OpenSSL AES-256-CBC or the optional `pyaes` backend. NIP-44 works
 independently of both AES backends.
 [Encryption and compatibility](https://aionwc.readthedocs.io/en/latest/encryption.html)
 
+## Track payments
+
+Create a checkout invoice and await confirmation with `settled()` (available
+in version 0.3.0):
+
+```python
+invoice = await wallet.make_invoice(21_000, description="Order 123")
+confirmation = await wallet.settled(invoice["payment_hash"], timeout=120)
+```
+
+The client combines NWC notifications with invoice lookups, retries transient
+connection failures, and confirms with the wallet. The timeout is a local
+deadline; the invoice remains available for later lookup. `InvoiceExpired`
+reports expiration confirmed by the wallet.
+
+For wallet-wide events, consume `wallet.notifications()` with `async for`.
+It yields NWC-02 envelopes for `payment_received` and `payment_sent`,
+reconnects automatically, and verifies signatures and recipients. Delivery
+is best effort; services should reconcile transaction history after downtime.
+`get_capabilities()` exposes the connection's authorized methods, notifications,
+and extensions. `get_budget()` returns its NWC-13 spending allowance and renewal
+schedule independently of the wallet balance.
+
+Use `aionwc.testing.FakeWallet` for deterministic application tests, including
+settlement, expiration, and a lost payment response. Its simulated invoices
+cannot move real funds or serve as BOLT11 payment challenges.
+[Wallet lifecycle and testing guide](https://aionwc.readthedocs.io/en/latest/wallet.html)
+
 ## Handle payment errors
 
 `NWCWalletError` exposes the wallet's `code` and `message`.
 `NWCRelayError` and its subclass `NWCTimeoutError` can include the signed
 `request_id` when publication was attempted.
 
-Relay fallback ends at the first publication attempt. If a payment times out
-or the connection drops after publication, query `lookup_invoice()` before
-attempting another payment. Keep wallet URIs and payment credentials out of
-logs and source control.
+Relay fallback ends at the first publication attempt. `pay_invoice()` raises
+`PaymentOutcomeUnknown` if a payment was submitted without a conclusive response.
+It includes `request_id`, `invoice`, and the decoded `payment_hash` when
+available. Query `lookup_invoice(invoice=error.invoice)` before attempting
+another payment. The exception inherits from `NWCRelayError`; a payment response
+timeout is available as its `NWCTimeoutError` cause. Explicit relay and wallet
+rejections keep their normal error types. Keep wallet URIs and payment
+credentials out of logs and source control.
 
 ## Development
 
@@ -269,7 +301,7 @@ Open `docs/_build/html/index.html` to preview the site. To install a locally
 built package, use the generated wheel from `dist/`.
 
 ```console
-python -m pip install dist/aionwc-0.2.0-py3-none-any.whl
+python -m pip install dist/aionwc-0.3.0-py3-none-any.whl
 ```
 
 Release validation and PyPI Trusted Publishing are documented in the release

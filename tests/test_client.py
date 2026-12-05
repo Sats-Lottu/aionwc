@@ -5,7 +5,10 @@ from urllib.parse import urlencode
 import pytest
 from websockets.asyncio.server import serve
 
-from aionwc import NWCClient, NWCProtocolError, NWCRelayError, NWCTimeoutError, NWCURIError, NWCWalletError
+from aionwc import (
+    NWCClient, NWCProtocolError, NWCRelayError, NWCTimeoutError, NWCURIError,
+    NWCWalletError, PaymentOutcomeUnknown,
+)
 from aionwc._encryption import nip04_decrypt, nip04_encrypt, nip44_decrypt, nip44_encrypt
 from aionwc._protocol import create_event, signed_event
 from aionwc._secp256k1 import public_key, shared_secret
@@ -147,8 +150,10 @@ async def test_falls_back_before_publish_and_does_not_replay_after_timeout():
             unreachable = relay_uri(closed)
         uri = make_uri(unreachable, relay_uri(silent), relay_uri(secondary))
         nwc = NWCClient(uri, timeout=1, encryption="nip04")
-        with pytest.raises(NWCTimeoutError) as error:
+        with pytest.raises(PaymentOutcomeUnknown) as error:
             await nwc.pay_invoice("test-invoice")
+        assert isinstance(error.value.__cause__, NWCTimeoutError)
+        assert error.value.invoice == "test-invoice"
     assert published == [error.value.request_id]
     assert not secondary_connections
 
