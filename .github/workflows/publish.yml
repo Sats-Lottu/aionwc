@@ -1,6 +1,8 @@
 name: Build and publish to PyPI
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
   release:
@@ -8,11 +10,18 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      tag: ${{ steps.package.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,24 +31,24 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Verify release tag
-        if: github.event_name == 'release'
-        run: |
-          python - <<'PY'
-          import os
-          import tomllib
-
-          with open('pyproject.toml', 'rb') as project_file:
-              version = tomllib.load(project_file)['project']['version']
-
-          expected_tag = f'v{version}'
-          release_tag = os.environ['GITHUB_REF_NAME']
-          if release_tag != expected_tag:
-              raise SystemExit(f'Expected release tag {expected_tag!r}, got {release_tag!r}')
-          PY
-
       - name: Install Poetry
         run: python -m pip install 'poetry==2.4.1'
+
+      - name: Read package version and verify release tag
+        id: package
+        shell: bash
+        run: |
+          version="$(poetry version --short)"
+          if [[ "$GITHUB_EVENT_NAME" == "push" && ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Automatic releases require a stable MAJOR.MINOR.PATCH version"
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "release" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected release tag v$version, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
       - name: Validate project and run tests
         run: |
@@ -53,7 +62,7 @@ jobs:
           poetry run twine check --strict dist/*
 
       - name: Upload release distributions
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-distributions
@@ -84,9 +93,68 @@ jobs:
       - name: Test LNbits and HTTP payments in Docker
         run: poetry run pytest -m integration -q --tb=short
 
-  publish:
-    if: github.event_name == 'release' && github.event.action == 'published' && github.repository == 'Sats-Lottu/aionwc' && github.ref_type == 'tag'
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Sats-Lottu/aionwc'
     needs: [build, integration]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-distributions
+          path: dist/
+
+      - name: Publish the checked version as a GitHub release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          release_state="$(gh api "repos/$GH_REPO/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | [.draft, .target_commitish] | @tsv")"
+          if [[ "$release_state" == false$'\t'* ]]; then
+            if [[ "${release_state#*$'\t'}" == "$GITHUB_SHA" ]]; then
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          notes=".github/releases/$RELEASE_TAG.md"
+          wheel="dist/aionwc-$RELEASE_VERSION-py3-none-any.whl"
+          sdist="dist/aionwc-$RELEASE_VERSION.tar.gz"
+          test -f "$notes"
+          test -f "$wheel"
+          test -f "$sdist"
+          if [[ -z "$release_state" ]]; then
+            gh release create "$RELEASE_TAG" "$wheel" "$sdist" --draft \
+              --target "$GITHUB_SHA" --title "aionwc $RELEASE_TAG" --notes-file "$notes"
+          else
+            gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA" \
+              --title "aionwc $RELEASE_TAG" --notes-file "$notes"
+            gh release upload "$RELEASE_TAG" "$wheel" "$sdist" --clobber
+          fi
+          gh release edit "$RELEASE_TAG" --draft=false
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    if: >-
+      always() && github.repository == 'Sats-Lottu/aionwc' &&
+      needs.build.result == 'success' && needs.integration.result == 'success' &&
+      ((github.event_name == 'release' && github.event.action == 'published' && github.ref_type == 'tag') ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        needs.release.result == 'success' && needs.release.outputs.publish == 'true'))
+    needs: [build, integration, release]
     runs-on: ubuntu-24.04
     environment:
       name: pypi
@@ -102,3 +170,5 @@ jobs:
 
       - name: Publish distributions to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
