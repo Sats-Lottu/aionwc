@@ -15,6 +15,7 @@ from .errors import NWCProtocolError, NWCURIError, NWCWalletError
 INFO_KIND = 13194
 REQUEST_KIND = 23194
 RESPONSE_KIND = 23195
+NOTIFICATION_KINDS = {"nip04": 23196, "nip44_v2": 23197}
 Encryption = Literal["nip04", "nip44_v2"]
 JsonObject = dict[str, Any]
 _HEX_KEY = re.compile(r"[0-9a-fA-F]{64}")
@@ -191,3 +192,22 @@ def response_result(
     if not isinstance(result, dict):
         raise NWCProtocolError("Wallet response has no result object")
     return result
+
+
+def notification_payload(
+    connection: Connection, event: Event, encryption: Encryption
+) -> JsonObject:
+    """Decode an authenticated NWC-02 notification envelope."""
+    decrypt = nip44_decrypt if encryption == "nip44_v2" else nip04_decrypt
+    try:
+        payload = json.loads(decrypt(connection.shared_key, event["content"]))
+    except (ValueError, RecursionError):
+        raise NWCProtocolError("Cannot decode the wallet notification") from None
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("notification_type"), str)
+        or not payload["notification_type"]
+        or not isinstance(payload.get("notification"), dict)
+    ):
+        raise NWCProtocolError("Wallet notification has an invalid payload")
+    return payload

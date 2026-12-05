@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.3.0] - 2026-12-05
+
+### Added
+
+- Await checkout invoice confirmation with `wallet.settled(payment_hash,
+  timeout=120)`, combining authenticated notifications with invoice lookups
+  and recovery from transient relay failures within a total local deadline.
+- Consume NWC-02 payment notifications through `wallet.notifications()` with
+  encryption negotiation, automatic reconnection, and bounded deduplication.
+- Query connection spending limits and renewal schedules with `get_budget()`
+  (NWC-13), and inspect authorized methods, notification types, and extensions
+  with `get_capabilities()`.
+- Test application payment flows with `aionwc.testing.FakeWallet`, including
+  deterministic settlement, expiration, disconnects, and uncertain outcomes.
+- Handle wallet-confirmed invoice expiration with `InvoiceExpired`.
+
+### Changed
+
+- Raise `PaymentOutcomeUnknown` when a published payment has no conclusive
+  response, exposing the invoice, request ID, and decoded payment hash for
+  recovery. It inherits from `NWCRelayError`; payment response timeouts retain
+  `NWCTimeoutError` as their cause. Explicit rejections keep their normal errors.
+
 ## [0.2.0] - 2026-11-17
 
 ### Added
@@ -30,3 +53,4 @@
 - Require coverage and Docker integration checks before PyPI publication.
 
 [0.2.0]: https://github.com/Sats-Lottu/aionwc/compare/v0.1.1...v0.2.0
+[0.3.0]: https://github.com/Sats-Lottu/aionwc/compare/v0.2.0...v0.3.0
