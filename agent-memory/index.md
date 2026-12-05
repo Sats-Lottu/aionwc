@@ -8,6 +8,9 @@ tags:
 
 # aionwc project memory
 
+- Release automation correction: merging a new stable version into `main` must run checks and publish the matching GitHub release and PyPI distributions in the same workflow. `release: published` alone cannot react to merges, and releases created with `GITHUB_TOKEN` do not trigger recursive runs. `.github/scripts/release.py` updates existing drafts, uses the checked merge SHA, skips versions published by earlier commits, and permits retries of the original publishing commit. See [[.github/RELEASING]].
+- Version 0.3.0 was published on 2026-12-05 from merge commit `286be8c`; workflow run `47528908634` passed build, Docker integration, and PyPI publication. GitHub release attachments were synchronized with the successful CI artifacts and their SHA-256 hashes verified against PyPI. The automation fix passed 11 regression tests and native actionlint 1.7.12; Docker Desktop was stopped, so the checksum-verified Windows actionlint binary was cached under `.cache/actionlint/`.
+
 - Release 0.3.0 preparation on 2026-12-05 uses `release/0.3.0`, separate feature and release-metadata commits, and the existing `Assisted-by: Codex:GPT-6` trailer convention. Release notes live in [[.github/releases/v0.3.0]]. A draft GitHub release does not publish to PyPI; publishing it triggers `.github/workflows/publish.yml`, which requires both standard and Docker integration checks before Trusted Publishing.
 
 - Version 0.3.0 introduces `await wallet.settled(payment_hash, timeout=120)`, named to keep the await expression concise. It confirms via `lookup_invoice`, uses notifications as hints, and polls through transient relay failures within one local deadline. Timeout/cancellation leaves the invoice intact; wallet-reported expiration raises `InvoiceExpired`.
