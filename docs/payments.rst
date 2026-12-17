@@ -97,6 +97,13 @@ errors must propagate so a failed state operation prevents resource delivery.
 before requesting consumption.
 
 Keep invoice issuance behind your usual authentication and rate limits.
+By default, the FastAPI dependency accepts up to 1 MiB per request body.
+Set ``max_body_bytes`` on ``require_payment`` to change the limit, or use zero
+to allow only empty bodies. The dependency counts streamed bytes regardless
+of ``Content-Length`` and returns HTTP 413 before payment processing on overflow.
+If middleware or FastAPI body parameters read the body before the dependency
+runs, enforce the same limit at the proxy or in outer ASGI middleware.
+
 With x402, use a receiving node whose invoice signing key is reserved for the
 service, as required by the scheme.
 

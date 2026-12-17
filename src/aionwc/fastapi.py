@@ -1,6 +1,7 @@
 """FastAPI dependencies for paid endpoints. Install the ``fastapi`` extra."""
 
 from collections.abc import Awaitable, Callable
+from contextlib import aclosing
 
 import httpx
 from fastapi import HTTPException, Request, Response
@@ -11,11 +12,26 @@ from .payment_server import PaymentReceipt, PaymentRequired, PaymentServer
 __all__ = ["require_payment"]
 
 
+async def _bounded_body(request: Request, limit: int) -> bytes:
+    body = bytearray()
+    async with aclosing(request.stream()) as stream:
+        async for chunk in stream:
+            if len(chunk) > limit - len(body):
+                raise HTTPException(413, "Request body too large")
+            body.extend(chunk)
+    # Populate Starlette's body cache so downstream body() and json() still work.
+    request._body = bytes(body)
+    return request._body
+
+
 def require_payment(
     server: PaymentServer, *, protocol: PaymentProtocol, amount_msat: int,
     description: str = "API access", expiry: int = 300, bound_headers: tuple[str, ...] = (),
+    max_body_bytes: int = 1_048_576,
 ) -> Callable[[Request, Response], Awaitable[PaymentReceipt]]:
-    """Create a dependency that challenges or admits a request before the endpoint runs."""
+    """Reject bodies over max_body_bytes (default 1 MiB) before processing payment."""
+    if type(max_body_bytes) is not int or max_body_bytes < 0:
+        raise ValueError("max_body_bytes must be a non-negative integer")
     names = binding_headers(bound_headers)
 
     async def authorize(request: Request, response: Response) -> PaymentReceipt:
@@ -31,7 +47,7 @@ def require_payment(
                     target += "?" + query.decode("ascii")
                 url = httpx.URL(server.origin + target)
             incoming = httpx.Request(
-                request.method, url, headers=request.headers.raw, content=await request.body(),
+                request.method, url, headers=request.headers.raw, content=await _bounded_body(request, max_body_bytes),
             )
         except (PaymentError, UnicodeError, httpx.InvalidURL) as error:
             raise HTTPException(400, "Invalid payment request target") from error

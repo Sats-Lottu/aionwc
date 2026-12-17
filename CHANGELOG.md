@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1] - 2026-12-17
+
+### Security
+
+- Limit FastAPI payment request bodies to 1 MiB by default. Oversized
+  requests return HTTP 413 before payment processing. Set `max_body_bytes`
+  on `require_payment` for endpoints that need a different limit.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added
@@ -54,3 +62,4 @@
 
 [0.2.0]: https://github.com/Sats-Lottu/aionwc/compare/v0.1.1...v0.2.0
 [0.3.0]: https://github.com/Sats-Lottu/aionwc/compare/v0.2.0...v0.3.0
+[0.3.1]: https://github.com/Sats-Lottu/aionwc/compare/v0.3.0...v0.3.1
