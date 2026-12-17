@@ -75,11 +75,11 @@ def store():
     return ApplicationPaymentStore()
 
 
-def paid_app(wallet, store, protocol, *, bound_headers=("content-type",)):
+def paid_app(wallet, store, protocol, *, bound_headers=("content-type",), **options):
     app = fastapi.FastAPI()
     app.state.served = 0
     server = PaymentServer(wallet, store=store, origin="https://api.example.com")
-    gate = require_payment(server, protocol=protocol, amount_msat=21_000, bound_headers=bound_headers)
+    gate = require_payment(server, protocol=protocol, amount_msat=21_000, bound_headers=bound_headers, **options)
 
     @app.post("/paid/{name}")
     async def paid(name: str, request: fastapi.Request, receipt=fastapi.Depends(gate)):
@@ -93,13 +93,56 @@ def app_client(app):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://api.example.com")
 
 
+@pytest.mark.parametrize("length", [None, "1", "5"])
+async def test_body_limit_stops_stream_before_payment(store, invoice_factory, length):
+    wallet = FakeWallet(invoice_factory)
+    app = paid_app(wallet, store, "l402", max_body_bytes=4)
+
+    async def chunks():
+        yield b"1234"
+        yield b"5"
+        pytest.fail("Read beyond the first oversized chunk")
+
+    headers = {} if length is None else {"Content-Length": length}
+    async with app_client(app) as http:
+        response = await http.post("/paid/report", headers=headers, content=chunks())
+    assert response.status_code == 413
+    assert not wallet.invoices and not store.payments and not app.state.served
+
+
+async def test_default_body_limit(store, invoice_factory):
+    wallet = FakeWallet(invoice_factory)
+    app = paid_app(wallet, store, "mpp")
+    async with app_client(app) as http:
+        response = await http.post("/paid/report", content=b"x" * (1_048_576 + 1))
+    assert response.status_code == 413
+    assert not wallet.invoices
+
+
+@pytest.mark.parametrize("limit", [-1, True, 1.5, None])
+def test_invalid_body_limit(store, invoice_factory, limit):
+    with pytest.raises(ValueError, match="max_body_bytes"):
+        paid_app(FakeWallet(invoice_factory), store, "l402", max_body_bytes=limit)
+
+
+async def test_zero_limit_allows_only_empty_body(store, invoice_factory):
+    wallet = FakeWallet(invoice_factory)
+    app = paid_app(wallet, store, "l402", max_body_bytes=0)
+    async with app_client(app) as http:
+        assert (await http.post("/paid/report", content=b"")).status_code == 402
+        assert (await http.post("/paid/report", content=b"x")).status_code == 413
+    assert len(wallet.invoices) == 1
+
+
 @pytest.mark.parametrize("protocol", ["l402", "mpp", "x402"])
 async def test_fastapi_payment_round_trip(store, invoice_factory, protocol):
     wallet = FakeWallet(invoice_factory)
-    app = paid_app(wallet, store, protocol)
+    body = b'{"work":1}'
+    app = paid_app(wallet, store, protocol, max_body_bytes=len(body))
     async with app_client(app) as http:
         result = await PaymentClient(wallet, http).fetch(
-            "POST", "/paid/caf%C3%A9?q=a%2Fb&q=b", json={"work": 1}, max_amount_msat=21_000,
+            "POST", "/paid/caf%C3%A9?q=a%2Fb&q=b", content=body, headers={"Content-Type": "application/json"},
+            max_amount_msat=21_000,
         )
     assert app.state.served == 1
     assert len(wallet.payments) == 1
